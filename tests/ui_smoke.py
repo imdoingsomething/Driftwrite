@@ -183,6 +183,25 @@ def run(app):
             row_entry = e
         child = child.get_next_sibling()
     check(row_entry is not None, "edit view has the line with the typo")
+    # clicking the misspelled word itself (hit-test by position) finds it
+    from driftwrite.widgets import word_at, open_word_menu
+    from gi.repository import Graphene, Pango
+    txt0 = row_entry.get_text()
+    spans0 = win.speller.find(txt0)
+    inner = row_entry.get_delegate()
+    lay = inner.create_pango_layout(txt0)
+    s0, e0, w0 = spans0[0]
+    rect = lay.index_to_pos(len(txt0[:s0 + 1].encode()) - 1)
+    ok, pt = inner.compute_point(row_entry, Graphene.Point().init(
+        rect.x / Pango.SCALE + 2, rect.y / Pango.SCALE + 4))
+    hit = word_at(row_entry, pt.x, pt.y, txt0, spans0)
+    check(hit is not None and hit[2] == w0, f"click on misspelled word hit-tests: {hit}")
+    check(word_at(row_entry, 1, 4, txt0, spans0) is None or spans0[0][0] == 0, "click elsewhere does not")
+    open_word_menu(win, row_entry, txt0, hit, row_entry.set_text, lambda: None, pt.x, pt.y)
+    pump(200)
+    pop_w = row_entry.get_last_child()
+    pop_w.popdown()
+    pump(100)
     open_fix_popover(win, row_entry, row_entry.get_text(), row_entry.set_text, lambda: None)
     pump(200)
     pop = [w for w in [row_entry.get_last_child()] if isinstance(w, Gtk.Popover)]

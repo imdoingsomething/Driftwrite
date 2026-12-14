@@ -63,8 +63,9 @@ typing or after 5 seconds without interaction. Move the pointer to the top edge 
 
 Misspelled words get a red wavy underline as soon as you finish them (the word you are still typing is
 left alone). A small indicator in the top bar counts them (`2 spelling`, or `spelling ✓`); click it to
-open the edit view. In the edit view hover a line and click `abc` to pick a suggestion, add the word to
-your personal dictionary, or ignore it. The language follows your system locale; set e.g. `en_GB` in
+open the edit view. Click (left or right) a misspelled word, in the flow or the edit view, to get a menu
+of suggestions plus *add to dictionary* and *ignore*. In the edit view you can also hover a line and click
+`abc` to fix every misspelling in it. The language follows your system locale; set e.g. `en_GB` in
 *settings* to override it. Backed by [enchant](https://abiword.github.io/enchant/).
 
 ### Metrics footer
