@@ -77,14 +77,16 @@ time you were actually typing, ignoring pauses longer than five seconds.
 ### Theme and fonts
 
 The default theme follows Omarchy's active theme: Driftwrite reads
-`~/.config/omarchy/current/theme/colors.toml` (or `alacritty.toml` on older themes) and re-reads it
-every couple of seconds, so it follows `omarchy-theme-set` live. You can override this in
-*settings* with light, dark or a custom colour editor.
+`~/.local/state/omarchy/current/theme/colors.toml` (Omarchy 3.x/4.x; the older
+`~/.config/omarchy/current/theme/` is checked too, and `alacritty.toml` for themes without a
+`colors.toml`). Background, foreground, accent, red (errors) and selection colours all come from
+there, and it re-reads them every couple of seconds, so it follows `omarchy-theme-set` live.
+You can override this in *settings* (light, dark or custom colours).
 
-The font follows Omarchy too: Driftwrite reads the font family from your Ghostty / Alacritty / Kitty
-config (which is where Omarchy's font switcher writes it) and falls back to the system monospace font.
-Pick any installed font in *settings* to override it; the `system` button goes back to following Omarchy.
-If your Omarchy version stores its theme elsewhere, adapt `read_omarchy_palette()` in
+The font follows Omarchy too: Driftwrite reads the font family from your Ghostty / Alacritty /
+Kitty / Foot config (which is where `omarchy-font-set` writes it) and falls back to the system
+monospace font. Pick any installed font in *settings* to override it; the `system` button goes
+back to following Omarchy. If Omarchy moves its files again, adapt `theme_dirs()` in
 `driftwrite/theme.py`; it is the only place that knows about Omarchy's layout.
 
 Settings live in `~/.config/driftwrite/config.json`.

@@ -1,10 +1,11 @@
 """Colours: Omarchy's active theme by default, with light/dark/custom overrides.
 
-Omarchy keeps the active theme in ~/.config/omarchy/current/theme/.  Recent
-versions ship a ``colors.toml`` there (background / foreground / accent / ...);
-older themes only have terminal configs such as ``alacritty.toml``.  We try
-those in order.  If you are on a version that lays things out differently,
-``read_omarchy_palette`` is the one function to adapt.
+Omarchy stages the active theme in ``~/.local/state/omarchy/current/theme/``
+(older releases used ``~/.config/omarchy/current/theme/``; both are checked, newest
+first).  That directory holds a ``colors.toml`` (background / foreground / accent /
+color0..color15, or named red/green/... keys); themes without one only have terminal
+configs such as ``alacritty.toml``.  ``omarchy-theme-set`` replaces the whole directory
+and rewrites ``theme.name`` next to it, so we watch both.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ class Palette:
     bg: str
     fg: str
     accent: str
+    red: Optional[str] = None
+    selection_bg: Optional[str] = None
+    selection_fg: Optional[str] = None
 
     @property
     def dark(self) -> bool:
@@ -37,6 +41,8 @@ class Palette:
 
     @property
     def error(self) -> str:
+        if self.red:
+            return self.red
         return "#f7768e" if self.dark else "#c0392b"
 
     @property
@@ -72,46 +78,74 @@ def mix(a: str, b: str, t: float) -> str:
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ra, rb))
 
 
+def theme_dirs() -> list[Path]:
+    """Candidate locations of Omarchy's active theme, newest layout first."""
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    conf = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return [Path(state) / "omarchy" / "current" / "theme",
+            Path(conf) / "omarchy" / "current" / "theme"]
+
+
 def theme_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "omarchy" / "current" / "theme"
+    """The first candidate that exists (else the newest layout)."""
+    dirs = theme_dirs()
+    for d in dirs:
+        if d.is_dir():
+            return d
+    return dirs[0]
+
+
+def _from_colors(colors: dict) -> Optional[Palette]:
+    bg, fg = _norm(colors.get("background")), _norm(colors.get("foreground"))
+    if not (bg and fg):
+        return None
+    accent = _norm(colors.get("accent")) or _norm(colors.get("color4")) or _norm(colors.get("blue"))
+    red = _norm(colors.get("red")) or _norm(colors.get("color1"))
+    return Palette(bg, fg, accent or fg, red,
+                   _norm(colors.get("selection_background")),
+                   _norm(colors.get("selection_foreground")))
 
 
 def read_omarchy_palette(directory: Optional[Path] = None) -> Optional[Palette]:
-    d = directory or theme_dir()
-    try:
-        colors = tomllib.loads((d / "colors.toml").read_text())
-        bg, fg = _norm(colors.get("background")), _norm(colors.get("foreground"))
-        accent = _norm(colors.get("accent")) or _norm(colors.get("color4"))
-        if bg and fg:
-            return Palette(bg, fg, accent or fg)
-    except (OSError, ValueError):
-        pass
-    try:
-        t = tomllib.loads((d / "alacritty.toml").read_text())
-        c = t.get("colors", {})
-        bg, fg = _norm(c["primary"]["background"]), _norm(c["primary"]["foreground"])
-        accent = _norm(c.get("normal", {}).get("blue")) or _norm(c.get("cursor", {}).get("cursor"))
-        if bg and fg:
-            return Palette(bg, fg, accent or fg)
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+    for d in ([directory] if directory else theme_dirs()):
+        try:
+            pal = _from_colors(tomllib.loads((d / "colors.toml").read_text()))
+            if pal:
+                return pal
+        except (OSError, ValueError):
+            pass
+        try:
+            c = tomllib.loads((d / "alacritty.toml").read_text()).get("colors", {})
+            normal = c.get("normal", {})
+            pal = _from_colors({
+                "background": c["primary"]["background"],
+                "foreground": c["primary"]["foreground"],
+                "accent": normal.get("blue") or c.get("cursor", {}).get("cursor"),
+                "red": normal.get("red"),
+                "selection_background": c.get("selection", {}).get("background"),
+                "selection_foreground": c.get("selection", {}).get("text"),
+            })
+            if pal:
+                return pal
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
     return None
 
 
 def theme_fingerprint(directory: Optional[Path] = None) -> tuple:
     """Changes whenever Omarchy switches theme, so we can follow it live."""
-    d = directory or theme_dir()
     out = []
-    for name in ("colors.toml", "alacritty.toml"):
+    for d in ([directory] if directory else theme_dirs()):
+        for name in ("colors.toml", "alacritty.toml"):
+            try:
+                st = (d / name).stat()
+                out.append((str(d), name, st.st_mtime_ns, st.st_ino))
+            except OSError:
+                pass
         try:
-            out.append((name, (d / name).stat().st_mtime_ns))
+            out.append((str(d), "name", (d.parent / "theme.name").read_text().strip()))
         except OSError:
             pass
-    try:
-        out.append(("name", (d.parent / "theme.name").read_text().strip()))
-    except OSError:
-        pass
     return tuple(out)
 
 
@@ -136,7 +170,8 @@ def _config_home() -> Path:
 
 def _font_files(base: Optional[Path] = None) -> list[Path]:
     b = base or _config_home()
-    return [b / "ghostty" / "config", b / "alacritty" / "alacritty.toml", b / "kitty" / "kitty.conf"]
+    return [b / "ghostty" / "config", b / "alacritty" / "alacritty.toml", b / "kitty" / "kitty.conf",
+            b / "foot" / "foot.ini", b / "fontconfig" / "fonts.conf"]
 
 
 def _clean(v: str) -> str:
@@ -144,7 +179,7 @@ def _clean(v: str) -> str:
 
 
 def font_from_configs(base: Optional[Path] = None) -> Optional[str]:
-    ghostty, alacritty, kitty = _font_files(base)
+    ghostty, alacritty, kitty, foot, _fc = _font_files(base)
     try:
         m = re.search(r"^\s*font-family\s*=\s*(.+)$", ghostty.read_text(), re.M)
         if m and _clean(m.group(1)):
@@ -159,6 +194,12 @@ def font_from_configs(base: Optional[Path] = None) -> Optional[str]:
         pass
     try:
         m = re.search(r"^\s*font_family\s+(.+)$", kitty.read_text(), re.M)
+        if m and _clean(m.group(1)):
+            return _clean(m.group(1))
+    except OSError:
+        pass
+    try:
+        m = re.search(r"^\s*font\s*=\s*([^:#\n]+)", foot.read_text(), re.M)
         if m and _clean(m.group(1)):
             return _clean(m.group(1))
     except OSError:
@@ -205,7 +246,12 @@ def line_opacities(n: int) -> list[float]:
 def build_css(p: Palette, font: str, size: int) -> str:
     fam = font.replace("'", "")
     return f"""
-window.driftwrite, .dw-root {{ background-color: {p.bg}; color: {p.fg}; }}
+window.driftwrite, .dw-root {{ background-color: {p.bg}; color: {p.fg};
+  font-family: '{fam}', monospace; }}
+window.driftwrite selection, .dw-edit-entry selection {{
+  background-color: {p.selection_bg or mix(p.bg, p.accent, 0.35)};
+  color: {p.selection_fg or p.fg}; }}
+.dw-error {{ color: {p.error}; }}
 .dw-line, .dw-pin-text, .dw-edit-entry, .dw-hint {{
   font-family: '{fam}', monospace; font-size: {size}px; color: {p.fg};
 }}

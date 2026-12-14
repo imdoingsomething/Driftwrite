@@ -284,6 +284,36 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(fmt_time(3725), "1:02:05")
 
 
+class ThemeLocationTests(unittest.TestCase):
+    def test_state_dir_preferred_and_red_read(self):
+        import os
+        from driftwrite import theme
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            new = t / "state" / "omarchy" / "current" / "theme"
+            old = t / "config" / "omarchy" / "current" / "theme"
+            for d, bg in ((new, "#111111"), (old, "#222222")):
+                d.mkdir(parents=True)
+                (d / "colors.toml").write_text(
+                    f'background = "{bg}"\nforeground = "#eeeeee"\naccent = "#ff8800"\ncolor1 = "#aa0000"\n')
+            env = {"XDG_STATE_HOME": str(t / "state"), "XDG_CONFIG_HOME": str(t / "config")}
+            old_env = {k: os.environ.get(k) for k in env}
+            os.environ.update(env)
+            try:
+                p = theme.read_omarchy_palette()
+                self.assertEqual(p.bg, "#111111")
+                self.assertEqual(p.error, "#aa0000")
+                fp = theme.theme_fingerprint()
+                (new.parent / "theme.name").write_text("other\n")
+                self.assertNotEqual(fp, theme.theme_fingerprint())
+                import shutil; shutil.rmtree(new)      # only the old layout left
+                self.assertEqual(theme.read_omarchy_palette().bg, "#222222")
+            finally:
+                for k, v in old_env.items():
+                    if v is None: os.environ.pop(k, None)
+                    else: os.environ[k] = v
+
+
 class FontTests(unittest.TestCase):
     def test_reads_terminal_configs(self):
         with tempfile.TemporaryDirectory() as tmp:
