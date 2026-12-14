@@ -1,0 +1,14 @@
+[project]
+name = "driftwrite"
+version = "0.1.0"
+description = "Distraction-free, forward-only writing app for GTK4 / Omarchy"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+# PyGObject and GTK4 come from your distro (python-gobject, gtk4), not from pip.
+dependencies = []
+
+[project.scripts]
+driftwrite = "driftwrite.app:main"
+
+[tool.setuptools]
+packages = ["driftwrite"]
