@@ -12,13 +12,16 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from . import spell as spellmod
+from . import stats as statsmod
 from . import theme
 from .config import Config
-from .model import Document, Line
+from .model import CUT, Document, Line
 from .setup_page import SetupPage
 from .storage import Saver, open_with_default_app
 from .topbar import TopBar
-from .widgets import CTL_W, fade_in, hover_wrap, line_controls, pin_controls
+from .widgets import (CTL_W, ctl_button, fade_in, hover_wrap, line_controls,
+                      open_fix_popover, pin_controls, squiggles)
 
 IDLE_HIDE_MS = 5000      # chrome hides after this long without interaction
 SAVE_DEBOUNCE_MS = 250
@@ -58,6 +61,7 @@ class LineView:
 
     def update(self, is_active: bool) -> None:
         self.label.set_text(self.line.text)
+        self.label.set_attributes(self.flow.win.spell_attrs(self.line.text, is_active, self.line.end == CUT))
         self.caret.set_visible(is_active)
         self.wrap.set_visible(not is_active)
 
@@ -355,12 +359,27 @@ class EditPanel(Gtk.Box):
         entry = Gtk.Entry(text=line.text, hexpand=True)
         entry.set_has_frame(False)
         entry.add_css_class("dw-edit-entry")
-        entry.connect("changed", lambda e, l=line: self.win.edit_line(l, e.get_text(), from_edit=True))
+        doc = self.win.doc
+
+        def attrs(e=entry, l=line):
+            e.set_attributes(self.win.spell_attrs(e.get_text(), l is doc.active, l.end == CUT))
+
+        def on_changed(e, l=line):
+            attrs()
+            self.win.edit_line(l, e.get_text(), from_edit=True)
+
+        entry.connect("changed", on_changed)
+        attrs()
         fc = Gtk.EventControllerFocus()
         fc.connect("enter", lambda *_: setattr(self, "touched", True))
         entry.add_controller(fc)
         row.append(entry)
-        ctl = pin_controls(self.win, line) if line.pin_slot else line_controls(self.win, line)
+        fix = None
+        if self.win.spell_on and self.win.speller.find(line.text):
+            fix = ctl_button("abc", "Fix spelling in this line", lambda e=entry: open_fix_popover(
+                self.win, e, e.get_text(), e.set_text, lambda: (attrs(), self.win.refresh_spell())))
+        ctl = (pin_controls(self.win, line, extra=fix) if line.pin_slot
+               else line_controls(self.win, line, extra=fix))
         row.append(hover_wrap(ctl, row, width=CTL_W + 14))
         return row
 
@@ -375,6 +394,10 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self.set_decorated(False)   # we draw our own (auto-hiding) controls
 
         self.cfg = Config.load()
+        self.speller = spellmod.Speller(self.cfg.spell_lang)
+        self.session = statsmod.Session()
+        self.error_rgb = theme.DARK.error
+        self.resolved_font = "monospace"
         self.doc = Document(self.cfg.pin_slots)
         self.saver: Optional[Saver] = None
         self.edit_open = False
@@ -385,7 +408,10 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self._ptr_y = 9999.0
         self._last_w = -1
         self._typed = False
-        self._theme_fp = None
+        self._watch_fp = None
+        self._stats_id = 0
+        self._stats_tick = 0
+        self._spell_id = 0
         self.provider = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), self.provider, Gtk.STYLE_PROVIDER_PRIORITY_USER)
@@ -416,6 +442,17 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self.topbar_rev.set_valign(Gtk.Align.START)
         self.topbar_rev.set_child(self.topbar)
         self.root.add_overlay(self.topbar_rev)
+
+        self.stats_lbl = Gtk.Label()
+        self.stats_lbl.add_css_class("dw-stats")
+        self.stats_rev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE,
+                                      transition_duration=400)
+        self.stats_rev.set_halign(Gtk.Align.CENTER)
+        self.stats_rev.set_valign(Gtk.Align.END)
+        self.stats_rev.set_margin_bottom(16)
+        self.stats_rev.set_can_target(False)
+        self.stats_rev.set_child(self.stats_lbl)
+        self.root.add_overlay(self.stats_rev)
 
         self.toast_lbl = Gtk.Label()
         self.toast_lbl.add_css_class("dw-toast")
@@ -523,6 +560,8 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         GLib.idle_add(self._relayout)
         self.topbar_rev.set_reveal_child(True)   # shown briefly, then auto-hides
         self._arm_idle()
+        self._arm_stats()
+        self.refresh_spell()
 
     # --------------------------------------------------------------- layout
     def _relayout(self) -> bool:
@@ -585,7 +624,9 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
     # --------------------------------------------------------------- theme
     def apply_theme(self) -> None:
         pal = theme.resolve_palette(self.cfg)
-        css = theme.build_css(pal, self.cfg.font, self.cfg.font_size)
+        self.resolved_font = self.cfg.font or theme.system_font()
+        self.error_rgb = pal.error
+        css = theme.build_css(pal, self.resolved_font, self.cfg.font_size)
         self.provider.load_from_string(css)
         settings = Gtk.Settings.get_default()
         scheme = getattr(Gtk, "InterfaceColorScheme", None)
@@ -593,13 +634,18 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
             settings.set_property("gtk-interface-color-scheme", scheme.DARK if pal.dark else scheme.LIGHT)
         else:   # GTK older than 4.20
             settings.set_property("gtk-application-prefer-dark-theme", pal.dark)
-        self._theme_fp = theme.theme_fingerprint()
+        self._watch_fp = self._fingerprint()
+
+    def _fingerprint(self) -> tuple:
+        return (theme.theme_fingerprint() if self.cfg.theme_mode == "system" else (),
+                theme.font_fingerprint() if not self.cfg.font else ())
 
     def _watch_theme(self) -> bool:
-        if self.cfg.theme_mode == "system":
-            fp = theme.theme_fingerprint()
-            if fp != self._theme_fp:
-                self.apply_theme()
+        """Follow Omarchy live: theme switches and font changes."""
+        if self._fingerprint() != self._watch_fp:
+            self.apply_theme()
+            GLib.idle_add(self._relayout)
+            self.topbar.refresh()
         return GLib.SOURCE_CONTINUE
 
     # ------------------------------------------------------------- settings
@@ -611,6 +657,19 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         elif key in ("font", "font_size"):
             self.apply_theme()
             GLib.idle_add(self._relayout)
+            self.topbar.refresh()
+        elif key in ("spell_check", "spell_lang"):
+            if key == "spell_lang":
+                self.speller.load(value)
+                if not self.speller.available:
+                    self.toast(f"spell check: {self.speller.error}")
+            self.changed(save=False)
+            self.refresh_spell()
+        elif key == "show_metrics" or key.startswith("stat_"):
+            if self.cfg.show_metrics:
+                self.show_stats()
+            else:
+                self.hide_stats()
         elif key in ("lines_shown", "fade_direction", "box_width"):
             self._relayout()
             self.pinbar.sync(force=True)
@@ -643,6 +702,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
             self.hint.set_visible(False)
         if self.edit_open and not from_edit:
             self.edit.rebuild()
+        self.refresh_spell()
         if save:
             self.schedule_save()
 
@@ -652,6 +712,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self._cancel_dwell()
         self.hint.set_visible(False)
         self.hide_chrome(force=True)
+        self._keystroke(len(text))
         self.doc.insert_text(text, self.fits)
         self.changed()
 
@@ -659,6 +720,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         if self.edit_open:
             return
         self.hide_chrome(force=True)
+        self._keystroke(1)
         self.doc.enter()
         self.changed()
 
@@ -666,6 +728,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         if self.edit_open:
             return
         self.hide_chrome(force=True)
+        self._keystroke(0)
         if self.doc.backspace():
             self.changed()
 
@@ -682,6 +745,89 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self.doc.set_text(line, text)
         self.changed(from_edit=from_edit)
 
+    # ---------------------------------------------------------- spell + stats
+    @property
+    def spell_on(self) -> bool:
+        return self.cfg.spell_check and self.speller.available
+
+    def spell_attrs(self, text: str, open_end: bool = False, cut: bool = False):
+        """Pango attributes that draw a wavy underline under misspelled words."""
+        spans = self.speller.find(text, open_end, cut) if self.spell_on else []
+        return squiggles(text, spans, self.error_rgb)
+
+    def spell_count(self) -> Optional[int]:
+        if not self.spell_on:
+            return None
+        return sum(len(self.speller.find(l.text, l is self.doc.active, l.end == CUT))
+                   for l in self.doc.lines)
+
+    def refresh_spell(self) -> None:
+        """Update the indicator (debounced: counting every keystroke is wasteful)."""
+        if self._spell_id:
+            return
+        self._spell_id = GLib.timeout_add(300, self._spell_fire)
+
+    def _spell_fire(self) -> bool:
+        self._spell_id = 0
+        self.topbar.set_spell(self.spell_count())
+        if self.stats_rev.get_reveal_child():
+            self._update_stats_text()
+        return GLib.SOURCE_REMOVE
+
+    def _update_stats_text(self) -> None:
+        c, parts = self.cfg, []
+        if c.stat_words:
+            n = statsmod.count_words(self.doc.blocks())
+            parts.append(f"{n} word{'' if n == 1 else 's'}")
+        if c.stat_lines:
+            n = sum(1 for l in self.doc.lines if l.text.strip())
+            parts.append(f"{n} line{'' if n == 1 else 's'}")
+        if c.stat_wpm:
+            w = self.session.wpm()
+            parts.append(f"{w:.0f} wpm" if w is not None else "– wpm")
+        if c.stat_timer:
+            parts.append(statsmod.fmt_time(self.session.elapsed()))
+        if c.stat_spell and self.spell_on:
+            parts.append(f"{self.spell_count()} spelling")
+        self.stats_lbl.set_text("  ·  ".join(parts))
+
+    def show_stats(self) -> None:
+        if not (self.cfg.show_metrics and self.stack.get_visible_child_name() == "write"
+                and not self.edit_open):
+            return
+        self._update_stats_text()
+        self.stats_rev.set_reveal_child(True)
+        if not self._stats_tick:
+            self._stats_tick = GLib.timeout_add_seconds(1, self._stats_tock)
+
+    def _stats_tock(self) -> bool:
+        if not self.stats_rev.get_reveal_child():
+            self._stats_tick = 0
+            return GLib.SOURCE_REMOVE
+        self._update_stats_text()
+        return GLib.SOURCE_CONTINUE
+
+    def hide_stats(self) -> None:
+        self.stats_rev.set_reveal_child(False)
+
+    def _arm_stats(self) -> None:
+        """The footer fades in once you pause, and out as soon as you type."""
+        if self._stats_id:
+            GLib.source_remove(self._stats_id)
+            self._stats_id = 0
+        if self.cfg.show_metrics:
+            self._stats_id = GLib.timeout_add(2000, self._stats_fire)
+
+    def _stats_fire(self) -> bool:
+        self._stats_id = 0
+        self.show_stats()
+        return GLib.SOURCE_REMOVE
+
+    def _keystroke(self, nchars: int) -> None:
+        self.session.keystroke(nchars)
+        self.hide_stats()
+        self._arm_stats()
+
     # ----------------------------------------------------------- edit view
     def toggle_edit(self) -> None:
         self.close_edit() if self.edit_open else self.open_edit()
@@ -692,6 +838,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self._cancel_dwell()
         self.edit_open = True
         self.pinbar.set_visible(False)      # pins show at the top of the edit view instead
+        self.hide_stats()
         self.edit.touched = False
         self.edit.rebuild(to_end=True)
         self.edit_rev.set_reveal_child(True)
@@ -702,6 +849,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
             return
         self.edit_open = False
         self.pinbar.set_visible(True)
+        self._arm_stats()
         self.edit_rev.set_reveal_child(False)
         self.refocus()
         self.doc.reflow(self.fits)      # edited lines may have a new length
@@ -732,6 +880,8 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self._ptr_y = y
         if self.stack.get_visible_child_name() != "write":
             return
+        if self.cfg.show_metrics and y >= self.get_height() - 70:
+            self.show_stats()
         if y <= 44:
             self.show_chrome()
         elif self.topbar_rev.get_reveal_child() and y <= 90:

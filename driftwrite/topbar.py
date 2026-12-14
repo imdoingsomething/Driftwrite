@@ -55,6 +55,10 @@ class TopBar(Gtk.WindowHandle):
         self.open_btn.connect("clicked", lambda *_: win.open_current_file())
         row.append(self.open_btn)
 
+        self.spell_btn = Gtk.Button()
+        self.spell_btn.connect("clicked", lambda *_: win.open_edit())
+        row.append(self.spell_btn)
+
         row.append(Gtk.Box(hexpand=True))
 
         self.edit_btn = Gtk.Button(label="edit view")
@@ -113,11 +117,37 @@ class TopBar(Gtk.WindowHandle):
             btn.connect("notify::rgba", lambda w, _p, k=key: self._set(k, _hex(w.get_rgba())))
             self.colors[key] = (add(label, btn), g.get_child_at(0, r[0] - 1))
 
-        self.font = add("font", Gtk.FontDialogButton(dialog=Gtk.FontDialog()))
+        font_row = Gtk.Box(spacing=6)
+        self.font = Gtk.FontDialogButton(dialog=Gtk.FontDialog())
         self.font.set_level(Gtk.FontLevel.FAMILY)
-        self.font.set_font_desc(Pango.FontDescription.from_string(cfg.font))
+        self.font.set_hexpand(True)
+        self.font.set_font_desc(Pango.FontDescription.from_string(self.win.resolved_font))
         self.font.connect("notify::font-desc", self._font_changed)
+        font_row.append(self.font)
+        sysbtn = Gtk.Button(label="system")
+        sysbtn.set_tooltip_text("Follow the Omarchy / system font")
+        sysbtn.connect("clicked", self._use_system_font)
+        font_row.append(sysbtn)
+        add("font", font_row)
         self.size = add("font size", spin(8, 72, 1, cfg.font_size, "font_size"))
+
+        def switch(label, key, value):
+            sw = Gtk.Switch(active=value, halign=Gtk.Align.START)
+            sw.connect("notify::active", lambda w, _p: self._set(key, w.get_active()))
+            return add(label, sw)
+
+        switch("spell check", "spell_check", cfg.spell_check)
+        self.lang = add("spell language", Gtk.Entry(text=cfg.spell_lang))
+        self.lang.set_placeholder_text("system default (e.g. en_US)")
+        self.lang.connect("activate", lambda w: self._set("spell_lang", w.get_text().strip()))
+        switch("metrics footer", "show_metrics", cfg.show_metrics)
+        stat_row = Gtk.Box(spacing=10)
+        for key, label in (("stat_words", "words"), ("stat_lines", "lines"), ("stat_wpm", "wpm"),
+                           ("stat_timer", "timer"), ("stat_spell", "spelling")):
+            cb = Gtk.CheckButton(label=label, active=getattr(cfg, key))
+            cb.connect("toggled", lambda w, k=key: self._set(k, w.get_active()))
+            stat_row.append(cb)
+        add("  show", stat_row)
 
         self.folder = add("save folder", Gtk.Button())
         self.folder.connect("clicked", self._pick_folder)
@@ -148,6 +178,28 @@ class TopBar(Gtk.WindowHandle):
         desc = btn.get_font_desc()
         if desc and desc.get_family():
             self._set("font", desc.get_family())
+
+    def _use_system_font(self, *_):
+        self._loading = True
+        self.font.set_font_desc(Pango.FontDescription.from_string(self.win.resolved_font))
+        self._loading = False
+        self.win.apply_setting("font", "")
+
+    def set_spell(self, count):
+        """Indicator: how many words are misspelled (None = spell check off)."""
+        b, w = self.spell_btn, self.win
+        b.set_visible(w.cfg.spell_check)
+        if not w.cfg.spell_check:
+            return
+        if not w.speller.available:
+            b.set_label("spell off")
+            b.set_tooltip_text(f"{w.speller.error}.\nOn Arch: sudo pacman -S python-pyenchant hunspell-en_us")
+        elif not count:
+            b.set_label("spelling ✓")
+            b.set_tooltip_text("No misspelled words")
+        else:
+            b.set_label(f"{count} spelling")
+            b.set_tooltip_text("Misspelled words are underlined. Open the edit view to fix them (Ctrl+E)")
 
     def _type_changed(self, dd, _p):
         if not self._loading:
@@ -182,6 +234,7 @@ class TopBar(Gtk.WindowHandle):
                 self.name.set_text(w.saver.stem)
                 self.name.select_region(0, 0)
             self.type_dd.set_selected(FILE_TYPES.index(w.saver.ext))
+        self.font.set_font_desc(Pango.FontDescription.from_string(w.resolved_font))
         self.folder.set_label(w.cfg.save_dir or "choose…")
         self.folder.set_tooltip_text(w.cfg.save_dir)
         self._loading = False

@@ -5,7 +5,9 @@ from pathlib import Path
 from driftwrite.config import Config
 from driftwrite.model import Document, wrap_pieces
 from driftwrite.storage import Saver, render, sanitize_stem, stem_from_pattern
-from driftwrite.theme import read_omarchy_palette, line_opacities
+from driftwrite.theme import read_omarchy_palette, line_opacities, font_from_configs
+from driftwrite.spell import Speller
+from driftwrite.stats import Session, count_words, fmt_time
 
 fits10 = lambda t: len(t) <= 10
 
@@ -179,7 +181,9 @@ class MiscTests(unittest.TestCase):
             p.write_text('{"lines_shown": 999, "bogus": 1, "font": 5}')
             c = Config.load(p)
             self.assertEqual(c.lines_shown, 12)
-            self.assertEqual(c.font, "Monospace")
+            self.assertEqual(c.font, "")          # bad type ignored -> default (system font)
+            p.write_text('{"font": "Monospace"}')
+            self.assertEqual(Config.load(p).font, "")   # legacy default means "follow system"
 
     def test_omarchy_palette(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -199,6 +203,101 @@ class MiscTests(unittest.TestCase):
         self.assertEqual(o[0], 1.0)
         self.assertTrue(all(a >= b for a, b in zip(o, o[1:])))
         self.assertGreater(o[-1], 0)
+
+
+class FakeDict:
+    GOOD = {"hello", "world", "don't", "it's", "the", "a", "i"}
+
+    def __init__(self):
+        self.added = []
+
+    def check(self, w):
+        return w.lower() in self.GOOD or w in self.added
+
+    def suggest(self, w):
+        return ["hello", "help"]
+
+    def add(self, w):
+        self.added.append(w)
+
+
+class SpellTests(unittest.TestCase):
+    def setUp(self):
+        self.sp = Speller(backend=FakeDict())
+
+    def test_flags_unknown_words_with_offsets(self):
+        self.assertEqual(self.sp.find("hello wrld"), [(6, 10, "wrld")])
+
+    def test_open_end_skips_word_being_typed(self):
+        self.assertEqual(self.sp.find("hello wrl", open_end=True), [])
+        self.assertEqual(self.sp.find("hello wrl ", open_end=True), [(6, 9, "wrl")])
+        self.assertEqual(self.sp.find("hello wrl", skip_last=True), [])
+
+    def test_skips_numbers_acronyms_camelcase(self):
+        self.assertEqual(self.sp.find("abc123 NASA iPhone 42"), [])
+
+    def test_apostrophes_and_curly(self):
+        self.assertEqual(self.sp.find("don't don’t it's"), [])
+
+    def test_add_and_ignore(self):
+        self.assertEqual(len(self.sp.find("zzz")), 1)
+        self.sp.ignore("zzz")
+        self.assertEqual(self.sp.find("zzz"), [])
+        self.sp.add("qqq")
+        self.assertEqual(self.sp.find("qqq"), [])
+        self.assertEqual(self.sp.suggest("x"), ["hello", "help"])
+
+    def test_unavailable_is_silent(self):
+        sp = Speller(lang="xx_NOPE")
+        self.assertFalse(sp.available)
+        self.assertEqual(sp.find("anything goes"), [])
+
+    def test_real_enchant_if_present(self):
+        try:
+            import enchant
+            enchant.Dict("en_US")
+        except Exception:
+            self.skipTest("enchant / en_US dictionary not installed")
+        sp = Speller("en_US")
+        self.assertTrue(sp.available)
+        self.assertEqual([w for _s, _e, w in sp.find("The quick brwon fox, don't stop.")], ["brwon"])
+        self.assertIn("brown", sp.suggest("brwon"))
+
+
+class StatsTests(unittest.TestCase):
+    def test_wpm_counts_only_active_time(self):
+        t = [0.0]
+        s = Session(clock=lambda: t[0])
+        self.assertIsNone(s.wpm())
+        for _ in range(60):                 # 60 chars over 30 s of steady typing
+            s.keystroke(1); t[0] += 0.5
+        t[0] += 600                         # a long pause is not writing time
+        s.keystroke(1)
+        self.assertAlmostEqual(s.wpm(), (61 / 5) / (30 / 60), delta=0.6)
+        self.assertGreater(s.elapsed(), 600)
+
+    def test_counts_and_format(self):
+        d = typed("one two\nthree")
+        d.insert_text("", fits10)
+        self.assertEqual(count_words(d.blocks()), 3)
+        self.assertEqual(fmt_time(75), "01:15")
+        self.assertEqual(fmt_time(3725), "1:02:05")
+
+
+class FontTests(unittest.TestCase):
+    def test_reads_terminal_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            b = Path(tmp)
+            self.assertIsNone(font_from_configs(b))
+            (b / "kitty").mkdir()
+            (b / "kitty" / "kitty.conf").write_text("font_family  Iosevka Term\n")
+            self.assertEqual(font_from_configs(b), "Iosevka Term")
+            (b / "alacritty").mkdir()
+            (b / "alacritty" / "alacritty.toml").write_text('[font.normal]\nfamily = "Fira Code"\n')
+            self.assertEqual(font_from_configs(b), "Fira Code")
+            (b / "ghostty").mkdir()
+            (b / "ghostty" / "config").write_text('theme = x\nfont-family = "JetBrainsMono Nerd Font"\n')
+            self.assertEqual(font_from_configs(b), "JetBrainsMono Nerd Font")
 
 
 if __name__ == "__main__":

@@ -10,10 +10,10 @@ always safe.
 
 ## Install
 
-Driftwrite needs GTK4 and PyGObject (Python 3.11+). On Arch / Omarchy:
+Driftwrite needs GTK4 and PyGObject (Python 3.11+). Spell check is optional and needs `python-pyenchant` plus a hunspell dictionary for your language; without them the app works with spell check off. On Arch / Omarchy:
 
 ```bash
-sudo pacman -S --needed gtk4 python-gobject
+sudo pacman -S --needed gtk4 python-gobject python-pyenchant hunspell-en_us
 git clone https://github.com/imdoingsomething/Driftwrite.git
 cd Driftwrite
 ./install.sh
@@ -59,12 +59,31 @@ typing or after 5 seconds without interaction. Move the pointer to the top edge 
 * **open** hands the file to your default app via `xdg-open` (falling back to `gio open`).
 * Rename the file from the top bar. Changing file type or folder moves the file.
 
+### Spell check
+
+Misspelled words get a red wavy underline as soon as you finish them (the word you are still typing is
+left alone). A small indicator in the top bar counts them (`2 spelling`, or `spelling ✓`); click it to
+open the edit view. In the edit view hover a line and click `abc` to pick a suggestion, add the word to
+your personal dictionary, or ignore it. The language follows your system locale; set e.g. `en_GB` in
+*settings* to override it. Backed by [enchant](https://abiword.github.io/enchant/).
+
+### Metrics footer
+
+Off by default. Turn on *metrics footer* in *settings* and choose what to show: words, lines, words per
+minute, a session timer and the spelling count. The footer fades in when you pause for two seconds (or
+when you move the pointer to the bottom edge) and disappears the moment you type. WPM counts only the
+time you were actually typing, ignoring pauses longer than five seconds.
+
 ### Theme and fonts
 
 The default theme follows Omarchy's active theme: Driftwrite reads
 `~/.config/omarchy/current/theme/colors.toml` (or `alacritty.toml` on older themes) and re-reads it
 every couple of seconds, so it follows `omarchy-theme-set` live. You can override this in
-*settings* with light, dark or a custom colour editor, and pick any installed font.
+*settings* with light, dark or a custom colour editor.
+
+The font follows Omarchy too: Driftwrite reads the font family from your Ghostty / Alacritty / Kitty
+config (which is where Omarchy's font switcher writes it) and falls back to the system monospace font.
+Pick any installed font in *settings* to override it; the `system` button goes back to following Omarchy.
 If your Omarchy version stores its theme elsewhere, adapt `read_omarchy_palette()` in
 `driftwrite/theme.py`; it is the only place that knows about Omarchy's layout.
 
