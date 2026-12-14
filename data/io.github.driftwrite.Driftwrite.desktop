@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Driftwrite
+Comment=Distraction-free forward-only writing
+Exec=driftwrite
+Icon=io.github.driftwrite.Driftwrite
+Terminal=false
+Categories=Utility;TextEditor;
+StartupWMClass=io.github.driftwrite.Driftwrite
