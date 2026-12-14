@@ -19,7 +19,7 @@ cd Driftwrite
 ./install.sh
 ```
 
-Then run `driftwrite`, or find *Driftwrite* in your app launcher. To try it without installing:
+Then run `driftwrite`, or find *Driftwrite* (with its icon) in your app launcher. The installer puts the icon in `~/.local/share/icons/hicolor`. To try it without installing:
 `./bin/driftwrite`.
 
 ## First run
