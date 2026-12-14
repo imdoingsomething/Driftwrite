@@ -128,6 +128,20 @@ def run(app):
     win.apply_setting("fade_direction", "up")
     win.apply_setting("theme_mode", "dark")
 
+    # the writing line is vertically centred in both directions; pins stay beside it
+    from gi.repository import Graphene
+    for direction in ("up", "down"):
+        win.apply_setting("fade_direction", direction)
+        pump(900)
+        av = win.flow.views[win.doc.active.id].widget
+        b = av.compute_bounds(win)[1]
+        cy = b.get_y() + b.get_height() / 2
+        check(abs(cy - win.get_height() / 2) < 3, f"{direction}: writing line centred (y={cy:.0f}, window mid={win.get_height()/2:.0f})")
+        pb = win.pinbar.compute_bounds(win)[1]
+        check(abs(pb.get_y() + pb.get_height() / 2 - cy) < 4 * win.lh, f"{direction}: pin is near the writing line")
+        shot(win, f"08-centred-{direction}")
+    win.apply_setting("fade_direction", "up")
+
     # every setting applies without error
     vault = Path(os.environ["XDG_CONFIG_HOME"]).parent / "vault"
     win.show_chrome()

@@ -82,17 +82,19 @@ class FlowView(Gtk.Fixed):
 
     def configure(self, n: int, up: bool, lh: int, col_w: int) -> None:
         self.n, self.up, self.lh, self.col_w = n, up, lh, col_w
-        self.set_size_request(self.total_w, (n + 1) * lh)
+        self.set_size_request(self.total_w, (2 * n + 1) * lh)
         for v in list(self.views.values()):
             self._drop(v)
         self.sync(snap=True)
 
     def row_y(self, age: int) -> float:
-        return (self.n - age) * self.lh if self.up else age * self.lh
+        # Symmetric viewport: the active line (age 0) always sits in the middle row,
+        # so it stays centred whichever way the older lines recede.
+        return (self.n - age) * self.lh if self.up else (self.n + age) * self.lh
 
     def hot_zone(self, y: float) -> bool:
         """Is y (viewport coords) at the horizon edge, where hovering peels back the fade?"""
-        h = (self.n + 1) * self.lh
+        h = (2 * self.n + 1) * self.lh
         return y < 2 * self.lh if self.up else y > h - 2 * self.lh
 
     def _drop(self, v: LineView) -> None:
@@ -290,6 +292,11 @@ class EditPanel(Gtk.Box):
         head.append(exit_btn)
         self.append(head)
 
+        # while editing, pinned notes move to the very top, above all the text
+        self.pins = PinBar(win)
+        self.pins.set_margin_bottom(8)
+        self.append(self.pins)
+
         self.scroll = Gtk.ScrolledWindow(vexpand=True)
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -319,6 +326,7 @@ class EditPanel(Gtk.Box):
         while (c := self.list.get_first_child()) is not None:
             self.list.remove(c)
         doc = self.win.doc
+        self.pins.sync(force=True)
         for line in doc.lines:
             if line is doc.active and not line.text:
                 continue
@@ -333,6 +341,8 @@ class EditPanel(Gtk.Box):
         row.add_css_class("dw-row")
         if line.retired:
             row.add_css_class("dw-retired")
+        if line.pin_slot:
+            row.add_css_class("dw-pinned-row")   # highlighted where it was pinned
         badge = Gtk.Label(xalign=1)
         badge.add_css_class("dw-badge")
         badge.set_size_request(CTL_W - 14, -1)
@@ -450,10 +460,6 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------- building
     def _build_write_page(self) -> None:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.pins_holder = Gtk.Box(halign=Gtk.Align.CENTER)
-        self.pins_holder.set_margin_top(56)
-        self.pins_holder.append(self.pinbar)
-        page.append(self.pins_holder)
 
         center = Gtk.Overlay()
         center.set_vexpand(True)
@@ -463,7 +469,13 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         holder.set_focusable(True)          # keeps keyboard focus off the top bar's widgets
         holder.add_css_class("dw-surface")
         self.surface = holder
-        holder.append(self.flow)
+        # Pins live in the empty half of the viewport, just past the writing line.
+        flow_overlay = Gtk.Overlay()
+        flow_overlay.set_child(self.flow)
+        flow_overlay.add_overlay(self.pinbar)
+        flow_overlay.set_clip_overlay(self.pinbar, False)
+        flow_overlay.set_overflow(Gtk.Overflow.VISIBLE)
+        holder.append(flow_overlay)
         center.set_child(holder)
 
         self.hint = Gtk.Label(label="just write.  what you write will drift away.")
@@ -518,9 +530,26 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self.col_w = self._column_width()
         self.flow.configure(self.cfg.lines_shown, self.cfg.fade_direction == "up", self.lh, self.col_w)
         self.edit.set_size_request(self.flow.total_w, -1)
+        self._place_pins()
         self.doc.reflow(self.fits)
         self.changed(save=False, snap=True)
         return GLib.SOURCE_REMOVE
+
+    def _place_pins(self) -> None:
+        """Pins sit a little past the writing line, on the side the text is NOT
+        receding toward, so they stay in view."""
+        n, lh = self.cfg.lines_shown, self.lh
+        offset = int((n + 1.4) * lh)
+        pb = self.pinbar
+        pb.set_halign(Gtk.Align.CENTER)
+        if self.cfg.fade_direction == "up":
+            pb.set_valign(Gtk.Align.START)
+            pb.set_margin_top(offset)
+            pb.set_margin_bottom(0)
+        else:
+            pb.set_valign(Gtk.Align.END)
+            pb.set_margin_bottom(offset)
+            pb.set_margin_top(0)
 
     def _column_width(self) -> int:
         avail = max(240, (self.get_width() or 1100) - 2 * (CTL_W + 16))
@@ -655,6 +684,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
             return
         self._cancel_dwell()
         self.edit_open = True
+        self.pinbar.set_visible(False)      # pins show at the top of the edit view instead
         self.edit.touched = False
         self.edit.rebuild(to_end=True)
         self.edit_rev.set_reveal_child(True)
@@ -664,6 +694,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         if not self.edit_open:
             return
         self.edit_open = False
+        self.pinbar.set_visible(True)
         self.edit_rev.set_reveal_child(False)
         self.refocus()
         self.doc.reflow(self.fits)      # edited lines may have a new length

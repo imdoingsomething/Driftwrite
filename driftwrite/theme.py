@@ -170,6 +170,7 @@ popover.background > contents {{ background-color: {p.raised}; color: {p.fg};
   outline: none; padding: 2px 4px; font-size: {max(10, size - 2)}px; }}
 .dw-edit-entry:focus-within {{ background-color: {p.raised}; }}
 .dw-row:hover {{ background-color: {p.raised}; }}
+.dw-pinned-row {{ background-color: {p.raised}; border-left: 2px solid {p.accent}; }}
 .dw-retired .dw-edit-entry {{ color: {p.muted}; }}
 .dw-toast {{ background-color: {p.raised}; color: {p.fg}; border: 1px solid {p.faint};
   border-radius: 4px; padding: 6px 14px; font-size: 12px; }}

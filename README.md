@@ -36,11 +36,11 @@ Before you can type, Driftwrite asks for three things (all changeable later):
 |---|---|
 | **Type** | Text wraps at the box width and each wrapped line becomes its own object. |
 | **Enter** | Forces a line break. Enter twice leaves a blank line (a paragraph break). |
-| **Fade** | Lines past the *lines shown* limit dissolve at the horizon (upward by default, or downward). |
+| **Fade** | Lines past the *lines shown* limit dissolve at the horizon (upward by default, or downward). The writing line stays vertically centred either way. |
 | **Backspace** | Only reaches lines that have not faded yet. Faded lines are sealed on purpose. |
-| **Ctrl+P** | Pins the current line (or the last finished one) to a numbered note above the box. When all slots are full the oldest pin is replaced. |
+| **Ctrl+P** | Pins the current line (or the last finished one) to a numbered note just past the writing line, on the side the text is not receding toward, so it stays in view. When all slots are full the oldest pin is replaced. |
 | **Hover a line** | Small controls appear: `pin`, pin into slot `1`–`N`, `×` delete. Pinned notes get `edit`, move-to-slot and `×`. |
-| **Edit view** | Rest the pointer at the horizon edge (or press **Ctrl+E**, or click *edit view*) to peel back the fade. Every line is editable. Typing new text is paused. Leave with **Esc**, the *exit view* button, or by moving the pointer away (unless you have clicked into a line). |
+| **Edit view** | Rest the pointer at the horizon edge (or press **Ctrl+E**, or click *edit view*) to peel back the fade. Every line is editable, pinned notes move to the top above all the text and are highlighted where they were pinned. Typing new text is paused. Leave with **Esc**, the *exit view* button, or by moving the pointer away (unless you have clicked into a line). |
 | **Ctrl+Q** | Quit. |
 
 The top bar (file name, type, *open*, edit view, settings, window controls) hides once you start
