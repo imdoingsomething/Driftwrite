@@ -6,7 +6,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Graphene, Gtk, Pango  # noqa: E402
 
 CTL_W = 200   # horizontal room reserved on each side of the text for hover controls
 
@@ -70,6 +70,89 @@ def open_fix_popover(win, anchor: Gtk.Widget, text: str, set_text, refresh) -> N
         box.append(row)
     pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
     pop.popup()
+
+
+def word_at(widget: Gtk.Widget, x: float, y: float, text: str, spans):
+    """The misspelled span (start, end, word) under widget-space point (x, y), or None."""
+    if isinstance(widget, Gtk.Label):
+        layout = widget.get_layout()
+        ox, oy = widget.get_layout_offsets()
+        lx, ly = x - ox, y - oy
+    else:                                    # Gtk.Entry: lay the text out like its inner Gtk.Text
+        inner = widget.get_delegate() if isinstance(widget, Gtk.Editable) else widget
+        ok, pt = widget.compute_point(inner, Graphene.Point().init(x, y))
+        if not ok:
+            return None
+        lx, ly = pt.x, pt.y
+        layout = inner.create_pango_layout(text)
+    inside, idx, _trail = layout.xy_to_index(int(lx * Pango.SCALE), int(ly * Pango.SCALE))
+    if not inside:
+        return None
+    char = len(text.encode()[:idx].decode(errors="ignore"))
+    for start, end, word in spans:
+        if start <= char < end:
+            return (start, end, word)
+    return None
+
+
+def open_word_menu(win, anchor: Gtk.Widget, text: str, span, set_text, refresh, x: float, y: float) -> None:
+    """A small menu for one misspelled word: suggestions, add to dictionary, ignore."""
+    start, end, word = span
+    pop = Gtk.Popover()
+    pop.set_parent(anchor)
+    pop.set_has_arrow(False)
+    pop.set_position(Gtk.PositionType.BOTTOM)
+    rect = Gdk.Rectangle()
+    rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+    pop.set_pointing_to(rect)
+    pop.add_css_class("dw-settings")
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    for m in ("start", "end", "top", "bottom"):
+        getattr(box, f"set_margin_{m}")(6)
+    pop.set_child(box)
+
+    def item(label: str, cb, tip: str = "") -> None:
+        b = Gtk.Button(label=label, has_frame=False)
+        b.get_child().set_xalign(0)
+        b.set_can_focus(False)
+        if tip:
+            b.set_tooltip_text(tip)
+        b.connect("clicked", lambda *_: (pop.popdown(), cb()))
+        box.append(b)
+
+    sugg = win.speller.suggest(word, 6)
+    for sug in sugg:
+        item(sug, lambda sug=sug: (set_text(text[:start] + sug + text[end:]), refresh()))
+    if not sugg:
+        box.append(Gtk.Label(label="no suggestions", xalign=0))
+    box.append(Gtk.Separator())
+    item("add to dictionary", lambda: (win.speller.add(word), refresh()),
+         "Add to your personal dictionary")
+    item("ignore", lambda: (win.speller.ignore(word), refresh()),
+         "Ignore this word for this session")
+    pop.connect("closed", lambda p: (GLib.idle_add(p.unparent), None if win.edit_open else win.refocus()))
+    pop.popup()
+
+
+def attach_word_menu(win, widget: Gtk.Widget, get_text, get_flags, set_text, refresh) -> None:
+    """Left or right click on a misspelled word in ``widget`` opens its suggestion menu.
+
+    ``get_flags()`` -> (open_end, cut) as for Speller.find; ``set_text(new)`` applies a fix."""
+    def on_click(g, _n, x, y):
+        if not win.spell_on:
+            return
+        text = get_text()
+        spans = win.speller.find(text, *get_flags())
+        span = word_at(widget, x, y, text, spans) if spans else None
+        if span:
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+            open_word_menu(win, widget, text, span, set_text, refresh, x, y)
+
+    for button in (Gdk.BUTTON_PRIMARY, Gdk.BUTTON_SECONDARY):
+        g = Gtk.GestureClick(button=button)
+        g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        g.connect("released" if button == Gdk.BUTTON_PRIMARY else "pressed", on_click)
+        widget.add_controller(g)
 
 
 def line_controls(win, line, include_pin: bool = True, extra=None) -> Gtk.Box:

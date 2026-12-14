@@ -20,7 +20,7 @@ from .model import CUT, Document, Line
 from .setup_page import SetupPage
 from .storage import Saver, open_with_default_app
 from .topbar import TopBar
-from .widgets import (CTL_W, ctl_button, fade_in, hover_wrap, line_controls,
+from .widgets import (CTL_W, attach_word_menu, ctl_button, fade_in, hover_wrap, line_controls,
                       open_fix_popover, pin_controls, squiggles)
 
 IDLE_HIDE_MS = 5000      # chrome hides after this long without interaction
@@ -48,6 +48,10 @@ class LineView:
         self.label = Gtk.Label(xalign=0)
         self.label.add_css_class("dw-line")
         self.widget.append(self.label)
+        attach_word_menu(
+            flow.win, self.label, lambda: self.line.text,
+            lambda: (self.line is flow.win.doc.active, self.line.end == CUT),
+            lambda t: flow.win.edit_line(self.line, t), flow.win.refresh_spell)
         self.caret = Gtk.Box()
         self.caret.add_css_class("dw-caret")
         self.caret.set_valign(Gtk.Align.CENTER)
@@ -369,6 +373,10 @@ class EditPanel(Gtk.Box):
             self.win.edit_line(l, e.get_text(), from_edit=True)
 
         entry.connect("changed", on_changed)
+        attach_word_menu(
+            self.win, entry, entry.get_text,
+            lambda l=line: (l is doc.active, l.end == CUT),
+            entry.set_text, lambda: (attrs(), self.win.refresh_spell()))
         attrs()
         fc = Gtk.EventControllerFocus()
         fc.connect("enter", lambda *_: setattr(self, "touched", True))
