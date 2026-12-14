@@ -115,6 +115,8 @@ def run(app):
     win.open_edit()
     shot(win, "04-edit-view")
     check(win.edit_open, "edit view opens")
+    eb = win.edit.compute_bounds(win)[1]
+    check(eb.get_y() >= win.topbar.get_height() + 4, f"edit view starts below the top bar (y={eb.get_y():.0f}, bar={win.topbar.get_height()})")
     win.type_text("should be ignored")
     check("should be ignored" not in win.doc.active.text, "typing paused while editing")
     win.close_edit()
@@ -174,6 +176,7 @@ def run(app):
     win.set_default_size(700, 600)
     pump(500)
     shot(win, "06-narrow")
+    check(win._last_w > 0, "resize events arrive via the surface layout signal")
     finish(app)
 
 

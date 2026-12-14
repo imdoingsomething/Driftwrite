@@ -24,7 +24,7 @@ def line_controls(win, line, include_pin: bool = True) -> Gtk.Box:
     """Hover controls for a flowing line: pin / pin into slot N / delete."""
     box = Gtk.Box(spacing=3)
     if include_pin:
-        box.append(ctl_button("pin", "Pin (oldest pin is replaced when full)",
+        box.append(ctl_button("pin", "Pin (Ctrl+P). The oldest pin is replaced when all slots are full",
                               lambda: win.pin_line(line)))
         for n in range(1, win.doc.pin_slots + 1):
             box.append(ctl_button(str(n), f"Pin into slot {n}",

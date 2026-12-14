@@ -274,7 +274,7 @@ class EditPanel(Gtk.Box):
         self.set_size_request(win.flow.total_w, -1)
         self.set_halign(Gtk.Align.CENTER)
         self.set_vexpand(True)
-        self.set_margin_top(14)
+        self.set_margin_top(54)      # clear of the (auto-revealing) top bar
         self.set_margin_bottom(14)
 
         head = Gtk.Box(spacing=10)
@@ -443,7 +443,7 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         self.topbar.pop.connect("notify::visible", lambda *_: self._arm_idle())
 
         self.connect("close-request", self._on_close)
-        self.add_tick_callback(self._watch_size)
+        self.connect("realize", lambda *_: self.get_surface().connect("layout", self._on_layout))
         GLib.timeout_add_seconds(2, self._watch_theme)
 
         self.apply_theme()
@@ -478,7 +478,9 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         holder.append(flow_overlay)
         center.set_child(holder)
 
-        self.hint = Gtk.Label(label="just write.  what you write will drift away.")
+        self.hint = Gtk.Label(label="just write.  what you write will drift away.\n\n"
+                              "ctrl+p  pin a line     ctrl+e  edit view     move to the top edge for settings")
+        self.hint.set_justify(Gtk.Justification.CENTER)
         self.hint.add_css_class("dw-hint")
         self.hint.set_halign(Gtk.Align.CENTER)
         self.hint.set_valign(Gtk.Align.CENTER)
@@ -551,19 +553,19 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
             pb.set_margin_bottom(offset)
             pb.set_margin_top(0)
 
-    def _column_width(self) -> int:
-        avail = max(240, (self.get_width() or 1100) - 2 * (CTL_W + 16))
+    def _column_width(self, width: Optional[int] = None) -> int:
+        avail = max(240, (width or self.get_width() or 1100) - 2 * (CTL_W + 16))
         return max(240, min(self.cfg.box_width, avail))
 
-    def _watch_size(self, *_) -> bool:
-        w = self.get_width()
-        if w and w != self._last_w:
-            self._last_w = w
-            if self._column_width() != getattr(self, "col_w", None) and hasattr(self, "lh"):
-                if self._reflow_id:
-                    GLib.source_remove(self._reflow_id)
-                self._reflow_id = GLib.timeout_add(120, self._do_reflow)
-        return GLib.SOURCE_CONTINUE
+    def _on_layout(self, _surface, width, _height) -> None:
+        """Window was resized: re-wrap after the drag settles (no per-frame polling)."""
+        if width == self._last_w:
+            return
+        self._last_w = width
+        if hasattr(self, "lh") and self._column_width(width) != self.col_w:
+            if self._reflow_id:
+                GLib.source_remove(self._reflow_id)
+            self._reflow_id = GLib.timeout_add(120, self._do_reflow)
 
     def _do_reflow(self) -> bool:
         self._reflow_id = 0
@@ -585,7 +587,12 @@ class DriftwriteWindow(Gtk.ApplicationWindow):
         pal = theme.resolve_palette(self.cfg)
         css = theme.build_css(pal, self.cfg.font, self.cfg.font_size)
         self.provider.load_from_string(css)
-        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", pal.dark)
+        settings = Gtk.Settings.get_default()
+        scheme = getattr(Gtk, "InterfaceColorScheme", None)
+        if scheme is not None and settings.find_property("gtk-interface-color-scheme"):
+            settings.set_property("gtk-interface-color-scheme", scheme.DARK if pal.dark else scheme.LIGHT)
+        else:   # GTK older than 4.20
+            settings.set_property("gtk-application-prefer-dark-theme", pal.dark)
         self._theme_fp = theme.theme_fingerprint()
 
     def _watch_theme(self) -> bool:
