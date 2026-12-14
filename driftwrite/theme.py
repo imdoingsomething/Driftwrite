@@ -36,6 +36,10 @@ class Palette:
         return mix(self.bg, self.fg, 0.18)
 
     @property
+    def error(self) -> str:
+        return "#f7768e" if self.dark else "#c0392b"
+
+    @property
     def raised(self) -> str:
         return mix(self.bg, self.fg, 0.07)
 
@@ -122,6 +126,72 @@ def resolve_palette(cfg) -> Palette:
     return read_omarchy_palette() or DARK
 
 
+# ------------------------------------------------------------------- fonts
+# Omarchy's font switcher rewrites the terminal configs, so any of them tells us
+# the font Omarchy is using.  Fall back to fontconfig's default monospace.
+
+def _config_home() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+
+
+def _font_files(base: Optional[Path] = None) -> list[Path]:
+    b = base or _config_home()
+    return [b / "ghostty" / "config", b / "alacritty" / "alacritty.toml", b / "kitty" / "kitty.conf"]
+
+
+def _clean(v: str) -> str:
+    return v.strip().strip("'\"").strip()
+
+
+def font_from_configs(base: Optional[Path] = None) -> Optional[str]:
+    ghostty, alacritty, kitty = _font_files(base)
+    try:
+        m = re.search(r"^\s*font-family\s*=\s*(.+)$", ghostty.read_text(), re.M)
+        if m and _clean(m.group(1)):
+            return _clean(m.group(1))
+    except OSError:
+        pass
+    try:
+        fam = tomllib.loads(alacritty.read_text())["font"]["normal"]["family"]
+        if isinstance(fam, str) and fam.strip():
+            return fam.strip()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        m = re.search(r"^\s*font_family\s+(.+)$", kitty.read_text(), re.M)
+        if m and _clean(m.group(1)):
+            return _clean(m.group(1))
+    except OSError:
+        pass
+    return None
+
+
+def system_font() -> str:
+    """The font to use when the user has not picked one."""
+    fam = font_from_configs()
+    if fam:
+        return fam
+    try:
+        import subprocess
+        out = subprocess.run(["fc-match", "-f", "%{family[0]}", "monospace"],
+                             capture_output=True, text=True, timeout=2).stdout.strip()
+        if out:
+            return out
+    except (OSError, ValueError, Exception):
+        pass
+    return "monospace"
+
+
+def font_fingerprint(base: Optional[Path] = None) -> tuple:
+    out = []
+    for f in _font_files(base):
+        try:
+            out.append((f.name, f.stat().st_mtime_ns))
+        except OSError:
+            pass
+    return tuple(out)
+
+
 def line_opacities(n: int) -> list[float]:
     """Opacity for ages 0..n-1: full strength, tapering over the oldest lines."""
     taper = 3 if n >= 4 else 2
@@ -140,6 +210,8 @@ window.driftwrite, .dw-root {{ background-color: {p.bg}; color: {p.fg}; }}
   font-family: '{fam}', monospace; font-size: {size}px; color: {p.fg};
 }}
 .dw-hint {{ color: {p.muted}; }}
+.dw-stats {{ color: {p.muted}; font-family: '{fam}', monospace; font-size: 12px;
+  letter-spacing: 1px; }}
 .dw-surface, .dw-surface:focus {{ outline: none; }}
 .dw-caret {{ background-color: {p.accent}; min-width: 2px; }}
 .dw-label {{ color: {p.muted}; font-family: '{fam}', monospace; font-size: 11px;

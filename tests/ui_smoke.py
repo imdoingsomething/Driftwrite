@@ -115,6 +115,8 @@ def run(app):
     win.open_edit()
     shot(win, "04-edit-view")
     check(win.edit_open, "edit view opens")
+    eb = win.edit.compute_bounds(win)[1]
+    check(eb.get_y() >= win.topbar.get_height() + 4, f"edit view starts below the top bar (y={eb.get_y():.0f}, bar={win.topbar.get_height()})")
     win.type_text("should be ignored")
     check("should be ignored" not in win.doc.active.text, "typing paused while editing")
     win.close_edit()
@@ -141,6 +143,71 @@ def run(app):
         check(abs(pb.get_y() + pb.get_height() / 2 - cy) < 4 * win.lh, f"{direction}: pin is near the writing line")
         shot(win, f"08-centred-{direction}")
     win.apply_setting("fade_direction", "up")
+
+    # ---- spell check: squiggles + indicator + fix popover
+    check(win.speller.available, "enchant dictionary loaded")
+    win.type_text(" and a mispeled wrod here ")
+    pump(500)
+    bad = win.speller.find(win.doc.active.text, open_end=True)
+    check([w for _s, _e, w in bad] == ["mispeled", "wrod"], f"misspellings found: {[w for _s,_e,w in bad]}")
+    check(win.topbar.spell_btn.get_label().endswith("spelling") and win.spell_count() >= 2,
+          f"indicator: {win.topbar.spell_btn.get_label()!r}")
+    win.show_chrome()
+    shot(win, "09-squiggles")
+    win.apply_setting("spell_check", False)
+    check(win.spell_count() is None, "spell check can be switched off")
+    win.apply_setting("spell_check", True)
+
+    # ---- metrics footer (off by default, then on)
+    check(not win.cfg.show_metrics and not win.stats_rev.get_reveal_child(), "metrics off by default")
+    win.apply_setting("show_metrics", True)
+    pump(400)
+    txt = win.stats_lbl.get_text()
+    check("word" in txt and "line" in txt and "wpm" in txt, f"footer text: {txt!r}")
+    shot(win, "10-metrics")
+    win.type_text("x")
+    check(not win.stats_rev.get_reveal_child(), "footer hides while typing")
+    win.apply_setting("show_metrics", False)
+
+    # ---- edit view: fix popover button appears for a line with a typo
+    win.open_edit()
+    pump(300)
+    shot(win, "11-edit-squiggles")
+    # click the first suggestion in the fix popover for the typo line
+    from driftwrite.widgets import open_fix_popover
+    row = row_entry = None
+    child = win.edit.list.get_first_child()
+    while child is not None:
+        e = child.get_first_child().get_next_sibling()
+        if isinstance(e, Gtk.Entry) and "mispeled" in e.get_text():
+            row_entry = e
+        child = child.get_next_sibling()
+    check(row_entry is not None, "edit view has the line with the typo")
+    open_fix_popover(win, row_entry, row_entry.get_text(), row_entry.set_text, lambda: None)
+    pump(200)
+    pop = [w for w in [row_entry.get_last_child()] if isinstance(w, Gtk.Popover)]
+    def buttons(w):
+        out = []
+        c = w.get_first_child()
+        while c:
+            out += ([c] if isinstance(c, Gtk.Button) else []) + buttons(c)
+            c = c.get_next_sibling()
+        return out
+    btns = [b for p_ in pop for b in buttons(p_.get_child())]
+    sugg = [b for b in btns if b.get_label() not in ("add", "ignore")]
+    check(bool(sugg), f"popover offers suggestions: {[b.get_label() for b in sugg][:4]}")
+    if sugg:
+        sugg[0].emit("clicked")
+        pump(200)
+        check("mispeled" not in row_entry.get_text(), f"suggestion applied: {row_entry.get_text()!r}")
+    win.close_edit()
+
+    # ---- font follows the system by default, override and reset
+    check(win.cfg.font == "" and win.resolved_font, f"default font follows system: {win.resolved_font!r}")
+    win.apply_setting("font", "DejaVu Serif")
+    check(win.resolved_font == "DejaVu Serif", "explicit font override")
+    win.apply_setting("font", "")
+    check(win.resolved_font != "DejaVu Serif", f"back to system font: {win.resolved_font!r}")
 
     # every setting applies without error
     vault = Path(os.environ["XDG_CONFIG_HOME"]).parent / "vault"
@@ -174,6 +241,7 @@ def run(app):
     win.set_default_size(700, 600)
     pump(500)
     shot(win, "06-narrow")
+    check(win._last_w > 0, "resize events arrive via the surface layout signal")
     finish(app)
 
 

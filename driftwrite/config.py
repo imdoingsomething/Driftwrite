@@ -29,8 +29,16 @@ class Config:
     custom_bg: str = "#1e1e2e"
     custom_fg: str = "#cdd6f4"
     custom_accent: str = "#89b4fa"
-    font: str = "Monospace"
+    font: str = ""                    # "" = follow the Omarchy / system font
     font_size: int = 18
+    spell_check: bool = True
+    spell_lang: str = ""              # "" = system locale
+    show_metrics: bool = False
+    stat_words: bool = True
+    stat_lines: bool = True
+    stat_wpm: bool = True
+    stat_timer: bool = True
+    stat_spell: bool = True
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Config":
@@ -44,6 +52,8 @@ class Config:
         for k, v in data.items():
             if k in known and type(v) is type(getattr(cfg, k)):
                 setattr(cfg, k, v)
+        if cfg.font == "Monospace":       # old default: now means "follow the system"
+            cfg.font = ""
         cfg.lines_shown = max(2, min(12, cfg.lines_shown))
         cfg.pin_slots = max(1, min(5, cfg.pin_slots))
         cfg.box_width = max(320, min(1600, cfg.box_width))
